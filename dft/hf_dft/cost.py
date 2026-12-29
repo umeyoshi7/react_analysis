@@ -21,15 +21,17 @@ _NBF = {
 }
 
 # マシンタイプ: (vCPU, メモリ GB, オンデマンド $/h, Spot $/h)
-# n2-highmem-32 は米国リージョンの GCE 公開価格 (Vantage の掲載値: $2.0962 / Spot $0.6781)。
-# 他のタイプは vCPU 数・メモリ量の比で換算した値で、Spot は n2-highmem-32 と同じ割引率 (約 68%) を仮定した。
-# Vertex AI カスタムジョブは管理料が上乗せされ、リージョンによっても変わるため、必ず最新の料金表で確認する。
+# オンデマンドは Vertex AI カスタムジョブの東京リージョン価格 (2026-12 に価格ページで確認。16 vCPU は 32 vCPU の半額)。
+# Spot は未確認で、GCE 米国リージョンの割引率 (約 68%) を仮定した。ディスク等は別。投入前に最新の料金表で確認する。
 _SPOT_RATIO = 0.6781 / 2.0962
 MACHINES: dict[str, tuple[int, int, float, float]] = {
-    "n2-highmem-32": (32, 256, 2.0962, 0.6781),
-    "n2-standard-32": (32, 128, 1.5539, 1.5539 * _SPOT_RATIO),
-    "n2-highmem-16": (16, 128, 1.0481, 1.0481 * _SPOT_RATIO),
-    "n2-standard-16": (16, 64, 0.7769, 0.7769 * _SPOT_RATIO),
+    name: (vcpu, mem, usd, usd * _SPOT_RATIO) for name, vcpu, mem, usd in (
+        ("n2-highcpu-32", 32, 32, 1.694),
+        ("n2-standard-32", 32, 128, 2.292),
+        ("n2-highmem-32", 32, 256, 3.090),
+        ("n2-standard-16", 16, 64, 1.146),
+        ("n2-highmem-16", 16, 128, 1.545),
+    )
 }
 
 # --- 時間モデルの基準値 (基準マシン: 32 vCPU) ---
@@ -115,7 +117,7 @@ def format_estimate(e: Estimate, machine: str) -> str:
         f"  マシン {machine}\n"
         f"  xTB {e.t_xtb_min:.0f} 分 + DFT {e.t_dft_min:.0f} 分 = 約 {e.t_total_min:.0f} 分 "
         f"(幅: {lo:.0f}〜{hi:.0f} 分)\n"
-        f"  費用: オンデマンド 約 ${e.cost_usd_ondemand:.2f} / Spot 約 ${e.cost_usd_spot:.2f} (Vertex 管理料・リージョン差は含まず)\n"
+        f"  費用: オンデマンド 約 ${e.cost_usd_ondemand:.2f} / Spot 約 ${e.cost_usd_spot:.2f} (東京。Spot は仮の割引率、ディスク等は別)\n"
         f"  3 中心積分: 約 {e.df_tensor_gb:.0f} GB\n"
         + "".join(f"  ! {n}\n" for n in e.notes)
     )

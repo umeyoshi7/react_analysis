@@ -1,0 +1,35 @@
+# 反応熱ジョブ (Psi4) の例: アセトアミノフェンの合成
+#   4-アミノフェノール + 無水酢酸 → アセトアミノフェン + 酢酸
+job_name: acetaminophen
+
+# 一点計算のレベル。2 種類以上を指定し、差を不確かさとして使う。
+levels: [b3lyp-d3bj/def2-tzvp, wb97x-d/def2-tzvp]
+
+# 検算用のレベル。反応に check: true を付けたときだけ計算する (分子が大きいと非常に重い)。
+# check_level: dlpno-ccsd(t)/cc-pvtz
+
+temperature_K: 298.15      # 298.15 以外にすると、その温度の ΔH も出力する
+
+settings:
+  geometry: b3lyp-d3bj/def2-svp    # 構造最適化
+  frequency: hf/def2-svp           # 振動数。DFT-D3 は数値微分になり重いため HF で代用
+  frequency_scale: 0.90            # 振動数の倍率 (HF 用)
+  n_conformers: 30                 # RDKit で作る配座数
+  n_keep: 3                        # DFT で比べる配座数。柔らかい分子では増やす
+
+resources:
+  workers: 2                       # 同時に計算する分子の数
+  # threads: 32                    # 全体のスレッド数 (省略時は全コア)
+  # memory_gb: 16                  # Psi4 に渡すメモリの合計 (省略時は搭載量の半分。実際はこれより多く使う)
+
+reactions:
+  - id: apap
+    name: アセトアミノフェンの合成
+    # check: true
+    # hf_kJ_mol を 1 つだけ空けておくと、その化合物の ΔHf° を反応熱から逆算する
+    reactants:
+      - {smiles: "Nc1ccc(O)cc1", name: 4-アミノフェノール, hf_kJ_mol: -86.0, uncertainty_kJ: 5.0}
+      - {smiles: "CC(=O)OC(C)=O", name: 無水酢酸, hf_kJ_mol: -573.5, uncertainty_kJ: 4.0}
+    products:
+      - {smiles: "CC(=O)Nc1ccc(O)cc1", name: アセトアミノフェン}
+      - {smiles: "CC(=O)O", name: 酢酸, hf_kJ_mol: -432.2, uncertainty_kJ: 1.0}

@@ -1,0 +1,190 @@
+# 検証用 20 反応。計算条件を変えたときは、まずこれを流して誤差を確かめる。
+# 判定の目安: 平均誤差 10 kJ/mol 以内、符号の誤りなし (docs/SLE_PLAN.md の A2)。
+# 2026-12-29 の実績: 18 反応で平均 11.0 kJ/mol、符号の誤り 0 件 (dft/README.md の 1-5)。
+#
+# dH_ref_kJ_mol は気相 298.15 K の文献値。data/hf_gas.csv の ΔHf° を優先し、ない化合物は ATcT / NIST WebBook の値
+# (chemicals パッケージ収録) を使った。アミドと 4-アミノフェノールを含む反応は ±5〜7 kJ/mol の幅がある。
+job_name: rxn-validation
+
+levels: [b3lyp-d3bj/def2-tzvp, wb97x-d/def2-tzvp]
+
+settings:
+  geometry: b3lyp-d3bj/def2-svp
+  frequency: hf/def2-svp
+  frequency_scale: 0.90
+  n_conformers: 30
+  n_keep: 3
+
+# 小さい分子が多いので、少ないスレッドで並列にする方が速い
+resources: {workers: 4}
+
+reactions:
+  - id: hydrogenation
+    name: "エチレンの水素化"
+    dH_ref_kJ_mol: -136.6
+    reactants:
+      - {smiles: "C=C", name: "エチレン"}
+      - {smiles: "[H][H]", name: "水素"}
+    products:
+      - {smiles: "CC", name: "エタン"}
+  - id: diels_alder
+    name: "Diels–Alder"
+    dH_ref_kJ_mol: -167.6
+    reactants:
+      - {smiles: "C=CC=C", name: "ブタジエン"}
+      - {smiles: "C=C", name: "エチレン"}
+    products:
+      - {smiles: "C1=CCCCC1", name: "シクロヘキセン"}
+  - id: esterification
+    name: "エステル化"
+    dH_ref_kJ_mol: -20.0
+    reactants:
+      - {smiles: "CC(=O)O", name: "酢酸"}
+      - {smiles: "CO", name: "メタノール"}
+    products:
+      - {smiles: "COC(C)=O", name: "酢酸メチル"}
+      - {smiles: "O", name: "水"}
+  - id: acetaminophen
+    name: "アセトアミノフェンの合成"
+    dH_ref_kJ_mol: -53.0
+    reactants:
+      - {smiles: "Nc1ccc(O)cc1", name: "4-アミノフェノール"}
+      - {smiles: "CC(=O)OC(C)=O", name: "無水酢酸"}
+    products:
+      - {smiles: "CC(=O)Nc1ccc(O)cc1", name: "アセトアミノフェン"}
+      - {smiles: "CC(=O)O", name: "酢酸"}
+  - id: acetanilide
+    name: "アニリンのアセチル化"
+    dH_ref_kJ_mol: -73.0
+    reactants:
+      - {smiles: "Nc1ccccc1", name: "アニリン"}
+      - {smiles: "CC(=O)OC(C)=O", name: "無水酢酸"}
+    products:
+      - {smiles: "CC(=O)Nc1ccccc1", name: "アセトアニリド"}
+      - {smiles: "CC(=O)O", name: "酢酸"}
+  - id: nitration
+    name: "ベンゼンのニトロ化"
+    dH_ref_kJ_mol: -123.3
+    reactants:
+      - {smiles: "c1ccccc1", name: "ベンゼン"}
+      - {smiles: "O=[N+]([O-])O", name: "硝酸"}
+    products:
+      - {smiles: "O=[N+]([O-])c1ccccc1", name: "ニトロベンゼン"}
+      - {smiles: "O", name: "水"}
+  - id: aryl_chlorination
+    name: "ベンゼンの塩素化"
+    dH_ref_kJ_mol: -123.4
+    reactants:
+      - {smiles: "c1ccccc1", name: "ベンゼン"}
+      - {smiles: "ClCl", name: "塩素"}
+    products:
+      - {smiles: "Clc1ccccc1", name: "クロロベンゼン"}
+      - {smiles: "Cl", name: "塩化水素"}
+  - id: methane_chlorination
+    name: "メタンの塩素化"
+    dH_ref_kJ_mol: -99.5
+    reactants:
+      - {smiles: "C", name: "メタン"}
+      - {smiles: "ClCl", name: "塩素"}
+    products:
+      - {smiles: "CCl", name: "クロロメタン"}
+      - {smiles: "Cl", name: "塩化水素"}
+  - id: nitro_reduction
+    name: "ニトロベンゼンの還元"
+    dH_ref_kJ_mol: -463.6
+    reactants:
+      - {smiles: "O=[N+]([O-])c1ccccc1", name: "ニトロベンゼン"}
+      - {smiles: "[H][H]", name: "水素", coeff: 3}
+    products:
+      - {smiles: "Nc1ccccc1", name: "アニリン"}
+      - {smiles: "O", name: "水", coeff: 2}
+  - id: hydrochlorination
+    name: "エチレンへのHCl付加"
+    dH_ref_kJ_mol: -72.5
+    reactants:
+      - {smiles: "C=C", name: "エチレン"}
+      - {smiles: "Cl", name: "塩化水素"}
+    products:
+      - {smiles: "CCCl", name: "クロロエタン"}
+  - id: ketone_reduction
+    name: "アセトンの水素化"
+    dH_ref_kJ_mol: -56.5
+    reactants:
+      - {smiles: "CC(C)=O", name: "アセトン"}
+      - {smiles: "[H][H]", name: "水素"}
+    products:
+      - {smiles: "CC(C)O", name: "2-プロパノール"}
+  - id: nitrile_hydration
+    name: "アセトニトリルの水和"
+    dH_ref_kJ_mol: -70.5
+    reactants:
+      - {smiles: "CC#N", name: "アセトニトリル"}
+      - {smiles: "O", name: "水"}
+    products:
+      - {smiles: "CC(N)=O", name: "アセトアミド"}
+  - id: epoxide_opening
+    name: "エチレンオキシドの水和"
+    dH_ref_kJ_mol: -95.0
+    reactants:
+      - {smiles: "C1CO1", name: "エチレンオキシド"}
+      - {smiles: "O", name: "水"}
+    products:
+      - {smiles: "OCCO", name: "エチレングリコール"}
+  - id: carbonylation
+    name: "メタノールのカルボニル化"
+    dH_ref_kJ_mol: -121.8
+    reactants:
+      - {smiles: "CO", name: "メタノール"}
+      - {smiles: "[C-]#[O+]", name: "一酸化炭素"}
+    products:
+      - {smiles: "CC(=O)O", name: "酢酸"}
+  - id: alkene_hydration
+    name: "プロペンの水和"
+    dH_ref_kJ_mol: -50.8
+    reactants:
+      - {smiles: "C=CC", name: "プロペン"}
+      - {smiles: "O", name: "水"}
+    products:
+      - {smiles: "CC(C)O", name: "2-プロパノール"}
+  - id: anhydride_hydrolysis
+    name: "無水酢酸の加水分解"
+    dH_ref_kJ_mol: -50.7
+    reactants:
+      - {smiles: "CC(=O)OC(C)=O", name: "無水酢酸"}
+      - {smiles: "O", name: "水"}
+    products:
+      - {smiles: "CC(=O)O", name: "酢酸", coeff: 2}
+  - id: amide_from_chloride
+    name: "塩化アセチルのアミド化"
+    dH_ref_kJ_mol: -74.2
+    reactants:
+      - {smiles: "CC(=O)Cl", name: "塩化アセチル"}
+      - {smiles: "CN", name: "メチルアミン"}
+    products:
+      - {smiles: "CNC(C)=O", name: "N-メチルアセトアミド"}
+      - {smiles: "Cl", name: "塩化水素"}
+  - id: styrene_hydrogenation
+    name: "スチレンの水素化"
+    dH_ref_kJ_mol: -118.0
+    reactants:
+      - {smiles: "C=Cc1ccccc1", name: "スチレン"}
+      - {smiles: "[H][H]", name: "水素"}
+    products:
+      - {smiles: "CCc1ccccc1", name: "エチルベンゼン"}
+  - id: ring_opening
+    name: "シクロプロパンの水素化分解"
+    dH_ref_kJ_mol: -158.3
+    reactants:
+      - {smiles: "C1CC1", name: "シクロプロパン"}
+      - {smiles: "[H][H]", name: "水素"}
+    products:
+      - {smiles: "CCC", name: "プロパン"}
+  - id: sulfoxidation
+    name: "スルフィドの酸化"
+    dH_ref_kJ_mol: -220.2
+    reactants:
+      - {smiles: "CSC", name: "ジメチルスルフィド"}
+      - {smiles: "OO", name: "過酸化水素"}
+    products:
+      - {smiles: "CS(C)=O", name: "DMSO"}
+      - {smiles: "O", name: "水"}

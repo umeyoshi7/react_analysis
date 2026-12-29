@@ -14,6 +14,7 @@ from src.thermochemistry import (
     calc_td24_arrhenius,
     calc_td24_simple,
     get_mol_svg,
+    safety_cautions,
     svg_to_data_uri,
     validate_smiles,
 )
@@ -81,7 +82,9 @@ with st.sidebar:
     st.caption(
         "**推算精度目安**\n"
         "- 文献値: 高精度\n"
-        "- Joback 法: ±10〜20 kJ/mol（有機分子）\n"
+        "- 量子化学 (計算済み): 約 ±10 kJ/mol\n"
+        "- Gani 法: ±10、Joback 法: ±25 kJ/mol\n"
+        "- 外れやすい構造は ±30〜数百 kJ/mol (警告を表示)\n"
         "- 無機物・小分子で失敗する場合は手動入力"
     )
 
@@ -368,7 +371,7 @@ def _make_energy_diagram(
 # ---------------------------------------------------------------------------
 
 st.title("反応熱推算アプリ")
-st.caption("SMILES 入力 → 反応スキーム可視化 → ΔH_rxn 推算 (文献値 / Gani 法 / Joback 基団寄与法)")
+st.caption("SMILES 入力 → 反応スキーム可視化 → ΔH_rxn 推算 (文献値 / 量子化学の計算済み値 / Gani 法 / Joback 基団寄与法)")
 
 # ── 入力セクション ──────────────────────────────────────────────────────────
 col_r, col_p = st.columns(2)
@@ -564,7 +567,7 @@ if result is not None:
             r"""
 **計算式:** ΔH_rxn = Σ(ν_生成物 × ΔHf°_生成物) − Σ(ν_反応物 × ΔHf°_反応物)
 
-**精度目安:** 文献値: ±1 | Gani 法: ±10 | Joback 法: ±25 kJ/mol（有機分子, 概算）
+**精度目安:** 文献値: ±1 | 量子化学: ±10 | Gani 法: ±10 | Joback 法: ±25 kJ/mol（有機分子, 概算。外れやすい構造では広げて表示）
 """
         )
     else:
@@ -574,6 +577,9 @@ if result is not None:
 if result is not None and result.success and result.delta_H_kJ_mol is not None:
     st.markdown("---")
     st.subheader("プロセス安全評価（MTSR / TD24 / Stoessel リスク評価）")
+
+    for caution in safety_cautions(result):
+        st.warning(caution)
 
     with st.expander("入力パラメータを設定する", expanded=True):
         ps_col1, ps_col2 = st.columns(2)
@@ -620,6 +626,12 @@ if result is not None and result.success and result.delta_H_kJ_mol is not None:
                 dH_abs = abs(result.delta_H_kJ_mol)
                 ps_dtad = dH_abs * 1000.0 / (ps_cp * ps_mass)
                 st.caption(f"ΔTad = {dH_abs:.2f} kJ/mol × 1000 / ({ps_cp} × {ps_mass:.0f}) = **{ps_dtad:.1f} K**")
+                worst = (result.uncertainty_kJ or 0.0) - result.delta_H_kJ_mol
+                if result.uncertainty_kJ and worst > 0:
+                    st.caption(
+                        f"不確かさを発熱側に見込むと {worst:.0f} kJ/mol、"
+                        f"ΔTad = **{worst * 1000.0 / (ps_cp * ps_mass):.1f} K**"
+                    )
 
         with ps_col2:
             st.markdown("**TD24 の推算**")
@@ -732,8 +744,9 @@ with st.expander("解析ロジック・計算手法の説明"):
 |--------|------|------|
 | 1 | 手動入力 | ユーザーが指定した値をそのまま使用 |
 | 2 | 文献値 | 主要無機物・小分子の NIST 値 |
-| 3 | Gani 基団寄与法 | ugropy ライブラリ (環・近接効果を考慮) |
-| 4 | Joback 基団寄与法 | ugropy ライブラリで官能基を分解・積算 |
+| 3 | 量子化学の計算済み値 | dft/ で計算し data/hf_qc.csv に登録した値 |
+| 4 | Gani 基団寄与法 | ugropy ライブラリ (環・近接効果を考慮) |
+| 5 | Joback 基団寄与法 | ugropy ライブラリで官能基を分解・積算 |
 
 **2. 反応熱の計算式**
 
@@ -756,7 +769,8 @@ $\Delta H_{solv}$ はユーザー手動入力（溶媒和エンタルピーは�
 | 手法 | 精度 |
 |------|------|
 | 文献値 | < ±1 kJ/mol |
-| Gani 法 | ±10 kJ/mol（有機分子） |
+| 量子化学（計算済み） | 約 ±10 kJ/mol（化合物ごとに記録） |
+| Gani 法 | ±10 kJ/mol（有機分子。外れやすい構造では ±20〜数百に拡大） |
 | Joback 法 | ±25 kJ/mol（有機分子） |
 | Kirchhoff 補正（定数 $C_p$）| ±5〜20 kJ/mol（±100 K 以内） |
 """

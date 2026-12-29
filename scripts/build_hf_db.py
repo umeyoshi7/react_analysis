@@ -70,6 +70,11 @@ ROWS = [
     ("CBr", "ブロモメタン", -35.4, 1.0),
     ("S=C=S", "二硫化炭素", 116.7, 0.7),
     ("O=[O+][O-]", "オゾン", 142.7, 1.0),
+    ("CC(N)=O", "アセトアミド", -238.3, 0.8),
+    ("CNC(C)=O", "N-メチルアセトアミド", -248.0, 5.5),
+    ("CC(=O)Nc1ccccc1", "アセトアニリド", -126.0, 5.0),
+    ("Nc1ccc(O)cc1", "4-アミノフェノール", -86.0, 5.0),
+    ("CC(=O)Nc1ccc(O)cc1", "アセトアミノフェン", -279.5, 3.0),
 ]
 
 
@@ -98,6 +103,14 @@ HVAP = {
 
 SOURCE = "NIST WebBook/Pedley 等。ATcT/API TDB/Yaws/CRC と照合済み (2026-09-30)"
 # 出典間で値が食い違い、不確かさを広げた行 (要確認)
+# 行ごとに出典を書く場合 (SOURCE の代わりに使う)
+SOURCES = {
+    "CC(N)=O": "NIST WebBook (Barnes & Pilcher 1975)。確認 2026-12-29",
+    "CNC(C)=O": "NIST WebBook (Roux ほか 1996)。確認 2026-12-29",
+    "CC(=O)Nc1ccccc1": "固体 −209.4 (Johnson 1975, NIST) に昇華熱の報告値 80.6〜87.2 を足した中間値。要確認 (2026-12-29)",
+    "Nc1ccc(O)cc1": "NIST WebBook の 2 報告 (−81.5, −90.5) の中間値。確認 2026-12-29",
+    "CC(=O)Nc1ccc(O)cc1": "Picciochi ほか 2010 (doi:10.1007/s10973-009-0634-y) などの −278.5 と −280.5 の中間値。原典の本文は未確認 (2026-12-29)",
+}
 DISPUTED = {"OC(=O)c1ccccc1", "COC=O", "CC(=O)OC(C)=O", "CS(C)=O", "ClCCCl", "C=CCl"}
 
 
@@ -112,7 +125,8 @@ def main() -> None:
             hvap = HVAP.get(smi)
             w.writerow([inchi.MolToInchiKey(mol), Chem.MolToSmiles(mol), name, hf, unc,
                         "" if hvap is None else hvap,
-                        SOURCE if smi not in DISPUTED else "出典間で不一致。不確かさを拡大 (要確認)"])
+                        SOURCES.get(smi) or (SOURCE if smi not in DISPUTED
+                                             else "出典間で不一致。不確かさを拡大 (要確認)")])
     print(f"wrote {len(ROWS)} rows -> {out}")
 
 

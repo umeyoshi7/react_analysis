@@ -5,3 +5,5 @@ out/
 README.md
 submit_vertex.py
 build_reference_set.py
+tests/
+colab/

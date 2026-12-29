@@ -1,4 +1,116 @@
-# dft/ — DFT (PySCF) による標準生成エンタルピー推算
+# dft/ — 量子化学による反応熱・標準生成エンタルピーの計算
+
+| 知りたいもの | 使うもの | 実行場所 |
+|---|---|---|
+| **反応熱** ΔH_rxn (迷ったらこちら) | `rxn_qc` (Psi4)。校正は不要 | Vertex AI / Google Colab / Linux |
+| 化合物単独の ΔHf°、塩・溶媒和物の会合エンタルピー | `hf_dft` (PySCF)。先に校正ジョブが必要 | Vertex AI / Linux |
+
+どちらの結果も `python scripts/import_hf_qc.py results.json` でアプリ (`data/hf_qc.csv`) に取り込めます。
+
+# 1. 反応熱 — rxn_qc (Psi4)
+
+反応物と生成物を同じ計算レベルで計算し、その差から気相の ΔH(298 K) を求めます。似た結合が前後で打ち消し合うので、
+化合物ごとの ΔHf° を経由するより誤差が小さくなります。
+
+```
+配座 (RDKit) → DFT で選別 → HF/def2-SVP で最適化・振動数 → B3LYP-D3(BJ)/def2-SVP で最適化
+             → B3LYP-D3(BJ) と ωB97X-D の 2 種で def2-TZVP の一点計算 → ΔH(298 K)
+```
+
+- 値は 2 種の平均、不確かさは √(15² + (差/2)²) kJ/mol です。差が 10 kJ/mol を超えると検算を勧める注意が出ます。
+  ニトロ基やニトリルの数が変わる反応は、DFT が大きく外れるため、不確かさを 30〜45 kJ/mol 以上に広げて警告します。
+- `check: true` を付けた反応は `check_level` (例: `dlpno-ccsd(t)/cc-pvtz`) でも計算し、その値を採用します。
+- 虚振動が残ったら、構造を崩して自動でやり直します (最大 3 回)。
+- `hf_kJ_mol` を 1 化合物だけ空けておくと、その化合物の ΔHf° を逆算し、アプリの手動入力用に出力します。
+- 出るのは**気相**の値です。溶媒中・液相・固相の値には、蒸発熱や溶解熱を別に加えます。塩やイオンは扱いません。
+
+## 1-1. Google Colab で動かす
+
+1. [`colab/rxn_qc_colab.ipynb`](colab/rxn_qc_colab.ipynb) を Colab にアップロードする (「ファイル → ノートブックをアップロード」)。
+2. 「4. 反応を書く」のセルを書き換え、「すべてのセルを実行」する。
+
+必要なコードはノートブックに埋め込んであり、リポジトリの取得は不要です。結果は Google Drive に保存され、切断されても
+もう一度実行すれば続きから計算します。GPU は使いません。
+
+`rxn_qc/`、`environment.psi4.yml`、`jobs/rxn_example.yaml` などを直したら、`python dft/colab/build_notebook.py` で作り直してください。
+
+## 1-2. Vertex AI で動かす
+
+```bash
+# イメージ作成 (初回とコード変更時)
+gcloud builds submit dft --config dft/cloudbuild.psi4.yaml \
+  --substitutions _IMAGE=asia-northeast1-docker.pkg.dev/<PROJECT>/hf-dft/rxn-qc:latest
+
+# 投入。先に --dry-run を付けると、入力の検査と見積もりだけを行う
+python dft/submit_vertex.py reaction dft/jobs/rxn_example.yaml \
+  --project <PROJECT> --bucket gs://<BUCKET>/rxn-qc \
+  --image asia-northeast1-docker.pkg.dev/<PROJECT>/hf-dft/rxn-qc:latest --spot
+```
+
+- 既定のマシンは n2-highcpu-32 です。メモリ不足で止まる場合は `workers` を減らすか、`--machine-type n2-standard-32` を使います。
+- 実行時間の上限は付けていません (`--timeout-hours` で付けられます)。ただし Vertex AI 側の既定で 7 日を超えると止まります。
+  その場合は `--resume gs://<BUCKET>/rxn-qc/<job_name>/<日時>` を付けて投入し直すと、計算済みの分子を飛ばして続けます。
+
+## 1-3. Linux / WSL で動かす
+
+```bash
+cd dft
+micromamba create -y -f environment.psi4.yml
+micromamba run -n rxnqc python -m rxn_qc run jobs/rxn_example.yaml --out out
+```
+
+## 1-4. 出力
+
+| ファイル | 内容 |
+|---|---|
+| `results.json` | 反応熱、計算レベルごとの値、不確かさ、ΔCp、注意、逆算した ΔHf° (`app_input`) |
+| `results.csv` | 一覧表 |
+| `species/*.json` | 分子ごとの構造・振動数・エネルギー。再開と再利用に使う。計算レベルを足すと、足りない分だけ計算する |
+| `structures/*.xyz` | 最適化した構造 |
+| `logs/*.log` | 失敗した分子の Psi4 の出力 |
+
+## 1-5. 検証
+
+`jobs/rxn_validation.yaml` の 20 反応のうち、18 反応を WSL (4 スレッド) で計算しました。
+
+| 項目 | 結果 |
+|---|---|
+| 平均誤差 | **11.0 kJ/mol** (中央値 7.6、二乗平均平方根 14.7)。目標の 10 kJ/mol 以内には**届いていない** |
+| 符号の誤り | 0 件 |
+| 最大の外れ | ニトロベンゼンの還元 +42 (発熱を小さく見積もる)、アセトニトリルの水和 −28 |
+
+この結果に合わせて、不確かさの基準を ±10 から ±15 kJ/mol に広げ、ニトロ基・ニトリルの数が変わる反応には警告を付けました。
+**汎関数 2 種の差が小さくても、正しいとは限りません** (スルフィドの酸化は差 2 kJ/mol に対し、誤差 16 kJ/mol)。
+不確かさと警告は同じ 18 反応から決めたもので、別の反応では確かめていません。
+
+| 反応 | 文献値 | 計算値 | 誤差 (kJ/mol) |
+|---|---|---|---|
+| ニトロベンゼンの還元 | −463.6 | −421.2 | +42.4 |
+| アセトニトリルの水和 | −70.5 | −98.5 | −28.0 |
+| スルフィドの酸化 | −220.2 | −204.2 | +16.0 |
+| ベンゼンのニトロ化 | −123.3 | −108.2 | +15.1 |
+| メタノールのカルボニル化 | −121.8 | −136.4 | −14.6 |
+| プロペンの水和 | −50.8 | −61.8 | −11.0 |
+| 塩化アセチルのアミド化 | −74.2 | −63.9 | +10.3 |
+| アセトンの水素化 | −56.5 | −48.1 | +8.4 |
+| エステル化 | −20.0 | −12.3 | +7.7 |
+| エチレンの水素化 | −136.6 | −144.2 | −7.6 |
+| エチレンへのHCl付加 | −72.5 | −79.2 | −6.7 |
+| スチレンの水素化 | −118.0 | −124.0 | −6.0 |
+| シクロプロパンの水素化分解 | −158.3 | −164.0 | −5.7 |
+| エチレンオキシドの水和 | −95.0 | −100.5 | −5.5 |
+| 無水酢酸の加水分解 | −50.7 | −56.0 | −5.3 |
+| ベンゼンの塩素化 | −123.4 | −119.5 | +3.9 |
+| メタンの塩素化 | −99.5 | −96.5 | +3.0 |
+| Diels–Alder | −167.6 | −167.8 | −0.2 |
+
+残りの 2 反応 (アセトアミノフェン、アセトアニリドの合成) は、手元の PC のメモリが足りず未計算です。クラウドで
+`jobs/rxn_validation.yaml` を流すと、20 反応すべてを確かめられます。
+
+外れた反応を DLPNO-CCSD(T)/cc-pVTZ で検算しようとしましたが、これもメモリ不足で終わっていません。そのため、外れの原因が
+DFT にあるのか文献値にあるのかは未確認で、`check: true` で誤差が減ることも、この検証では確かめられていません。
+
+# 2. 化合物ごとの ΔHf° — hf_dft (PySCF)
 
 Streamlit アプリの外で動かす、Vertex AI 用のバッチ計算です。SMILES を書いた YAML を渡すと、
 配座探索 → xTB 構造最適化 → xTB の振動解析 → DFT 一点計算 を行い、気相 ΔHf°(298 K) を出します。
@@ -128,8 +240,12 @@ Spot VM が中断されると Vertex AI が自動で再実行します。`result
 ```
 hf_dft/            本体 (species, conformers, engines, thermo, pipeline, runner, cost, storage)
 jobs/              YAML の例
-tests/             PySCF なしで動く単体テスト (python tests/test_hf_dft.py)
+rxn_qc/            反応熱の本体 (job, engine, thermo, reaction, runner)
+colab/             Colab ノートブックと生成スクリプト
+tests/             PySCF・Psi4 なしで動く単体テスト (python tests/test_hf_dft.py, python tests/test_rxn_qc.py)
+                   smoke.yaml は Psi4 の動作確認用
 reference_set.csv  校正用の参照分子 (build_reference_set.py で再生成)
 submit_vertex.py   Vertex AI へのジョブ投入
-Dockerfile         実行イメージ
+Dockerfile         hf_dft の実行イメージ
+Dockerfile.psi4    rxn_qc の実行イメージ (cloudbuild.psi4.yaml でビルド、environment.psi4.yml が依存)
 ```

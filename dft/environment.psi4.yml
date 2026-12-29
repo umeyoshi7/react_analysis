@@ -1,0 +1,10 @@
+# Psi4 の実行環境 (Dockerfile.psi4 と Colab ノートブックで共用)
+name: rxnqc
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - psi4=1.11
+  - dftd3-python
+  - rdkit
+  - pyyaml
+  - google-cloud-storage

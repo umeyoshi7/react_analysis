@@ -1,0 +1,13 @@
+# 反応熱ジョブ (Psi4) の実行イメージ。Psi4 は pip で入らないため conda 系で作る。
+#   gcloud builds submit dft --config dft/cloudbuild.psi4.yaml --substitutions _IMAGE=<イメージ名>
+FROM mambaorg/micromamba:2.10-debian13-slim
+USER root
+WORKDIR /app
+COPY environment.psi4.yml .
+RUN micromamba create -y -f environment.psi4.yml && micromamba clean -ay
+
+COPY hf_dft/ hf_dft/
+COPY rxn_qc/ rxn_qc/
+
+ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1
+ENTRYPOINT ["micromamba", "run", "-n", "rxnqc", "python", "-m", "rxn_qc"]

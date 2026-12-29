@@ -28,17 +28,24 @@ src/
   thermochemistry.py       # ΔHf° 取得、反応熱計算、Cp / 温度補正、SVG 生成、プロセス安全評価
 data/
   hf_gas.csv               # 文献値 ΔHf° (気体, 298.15 K)。InChIKey で照合する
+  hf_qc.csv                # 量子化学の計算済み ΔHf° (気体, 298.15 K)。同じ形式
 scripts/
   build_hf_db.py           # hf_gas.csv の生成スクリプト
-dft/                       # Streamlit とは別の、DFT による ΔHf° 推算 (Vertex AI ジョブ)。詳細は dft/README.md
-  hf_dft/                  # 本体 (配座 → xTB → PySCF → 校正)
-  submit_vertex.py         # ジョブ投入
+  import_hf_qc.py          # dft/ の results.json を hf_qc.csv に取り込む
+  benchmark_group_contribution.py  # 基団寄与法を実測値と比べ、構造ごとの誤差を出す
+tests/test_app.py          # アプリのテスト (python tests/test_app.py)
+dft/                       # Streamlit とは別の量子化学計算 (Vertex AI / Colab)。詳細は dft/README.md
+  hf_dft/                  # 化合物ごとの ΔHf° (配座 → xTB → PySCF → 校正)
+  rxn_qc/                  # 反応の前後の差から反応熱 (Psi4)
+  submit_vertex.py         # Vertex AI へのジョブ投入 (run / calibrate / reaction)
+  colab/                   # rxn_qc の Colab ノートブックと、その生成スクリプト
   jobs/                    # 入力 YAML の例
-  tests/                   # PySCF なしで動く単体テスト
+  tests/                   # PySCF・Psi4 なしで動く単体テスト
   reference_set.csv        # 校正用の参照分子
 ```
 
 `data/hf_gas.csv` を編集するときは、CSV を直接書き換えず `scripts/build_hf_db.py` の `ROWS` を修正して再実行する。SMILES から InChIKey を付与しているため。
+`dft/rxn_qc/` などを直したら `python dft/colab/build_notebook.py` でノートブックを作り直す (コードを埋め込んでいるため)。
 
 ## ΔHf° の取得順序
 
@@ -49,11 +56,14 @@ dft/                       # Streamlit とは別の、DFT による ΔHf° 推�
 | 1 | 手動入力 | 0 |
 | 2 | 組込みの文献値表 (`_KNOWN_HF`, SMILES 照合) | 1 |
 | 3 | `data/hf_gas.csv` (InChIKey 照合) | CSV の値（化合物ごと） |
-| 4 | Gani 基団寄与法 (ugropy) | 10 |
-| 5 | Joback 基団寄与法 (ugropy) | 25 |
+| 4 | `data/hf_qc.csv` (量子化学の計算済み値, InChIKey 照合) | CSV の値（化合物ごと） |
+| 5 | Gani 基団寄与法 (ugropy) | 10。外れやすい構造では 20〜400 |
+| 6 | Joback 基団寄与法 (ugropy) | 25。外れやすい構造では 30〜460 |
 
 - ΔH_rxn の不確かさは、各化合物の不確かさ × 係数の二乗和平方根で求める。
-- 3〜4 員環を含む化合物を基団寄与法で推算した場合は、環ひずみが入らないため警告を出す。
+- 基団寄与法が外れやすい構造 (`_GC_WEAK_SPOTS`: N-アリールアミド、ニトロ基、3・4 員環、多ハロゲンなど) を含む場合は、不確かさを広げて警告する。
+  値は実測 710 化合物との比較による。N-アリールアミドは基団分割でアミド結合が「ケトン＋アミン」に分かれ、60〜90 kJ/mol 高く出る。
+- 不確かさの範囲に 0 を含む反応熱と、基団寄与法を使った反応熱には、安全評価の画面で注意を出す (`safety_cautions()`)。
 - 文献値と推算値が混在する場合も警告する。
 - 立体異性体だけが CSV と異なる場合は、接続層が一意に一致するときに限って値を流用し、警告を出す。
 
@@ -107,4 +117,7 @@ numpy==2.4.3
 plotly==6.6.0
 rdkit==2026.3.1
 ugropy==3.1.6
+pulp==3.3.0
 ```
+
+`pulp` は ugropy が使う。4.x では基団分割の多くが失敗するため、3.3.0 に固定している。

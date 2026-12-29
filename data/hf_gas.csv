@@ -57,3 +57,8 @@ BZHJMEDXRYGGRV-UHFFFAOYSA-N,C=CCl,塩化ビニル,28.4,7.0,,出典間で不一�
 GZUXJHMPEANEGY-UHFFFAOYSA-N,CBr,ブロモメタン,-35.4,1.0,,NIST WebBook/Pedley 等。ATcT/API TDB/Yaws/CRC と照合済み (2026-09-30)
 QGJOPFRUJISHPQ-UHFFFAOYSA-N,S=C=S,二硫化炭素,116.7,0.7,,NIST WebBook/Pedley 等。ATcT/API TDB/Yaws/CRC と照合済み (2026-09-30)
 CBENFWSGALASAD-UHFFFAOYSA-N,O=[O+][O-],オゾン,142.7,1.0,,NIST WebBook/Pedley 等。ATcT/API TDB/Yaws/CRC と照合済み (2026-09-30)
+DLFVBJFMPXGRIB-UHFFFAOYSA-N,CC(N)=O,アセトアミド,-238.3,0.8,,NIST WebBook (Barnes & Pilcher 1975)。確認 2026-12-29
+OHLUUHNLEMFGTQ-UHFFFAOYSA-N,CNC(C)=O,N-メチルアセトアミド,-248.0,5.5,,NIST WebBook (Roux ほか 1996)。確認 2026-12-29
+FZERHIULMFGESH-UHFFFAOYSA-N,CC(=O)Nc1ccccc1,アセトアニリド,-126.0,5.0,,"固体 −209.4 (Johnson 1975, NIST) に昇華熱の報告値 80.6〜87.2 を足した中間値。要確認 (2026-12-29)"
+PLIKAWJENQZMHA-UHFFFAOYSA-N,Nc1ccc(O)cc1,4-アミノフェノール,-86.0,5.0,,"NIST WebBook の 2 報告 (−81.5, −90.5) の中間値。確認 2026-12-29"
+RZVAJINKPMORJF-UHFFFAOYSA-N,CC(=O)Nc1ccc(O)cc1,アセトアミノフェン,-279.5,3.0,,Picciochi ほか 2010 (doi:10.1007/s10973-009-0634-y) などの −278.5 と −280.5 の中間値。原典の本文は未確認 (2026-12-29)

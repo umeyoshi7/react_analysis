@@ -1,0 +1,16 @@
+# Psi4 の動作確認用 (数分)。値が変わっていないかを見るための参考値は README.md に記載。
+job_name: rxn-smoke
+levels: [b3lyp-d3bj/def2-tzvp, wb97x-d/def2-tzvp]
+check_level: dlpno-ccsd(t)/cc-pvdz
+settings: {n_keep: 2}
+reactions:
+  - id: hydrogenation
+    name: エチレンの水素化
+    check: true
+    dH_ref_kJ_mol: -136.6
+    reactants: ["C=C", "[H][H]"]
+    products: ["CC"]
+  - id: h2o2
+    name: 過酸化水素の分解
+    reactants: [{smiles: "OO", name: 過酸化水素, hf_kJ_mol: -135.9}]
+    products: [{smiles: "O", name: 水}, {smiles: "O=O", name: 酸素, coeff: 0.5, hf_kJ_mol: 0, uncertainty_kJ: 0}]

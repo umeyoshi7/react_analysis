@@ -1,4 +1,4 @@
-"""反応熱推算モジュール (文献値 → Gani法 → Joback法 のフォールバック)"""
+"""反応熱推算モジュール (文献値 → 量子化学の計算済み値 → Gani法 → Joback法 のフォールバック)"""
 from __future__ import annotations
 
 import base64
@@ -56,17 +56,21 @@ _KNOWN_HF: dict[str, tuple[float, str]] = {
 }
 
 # ---------------------------------------------------------------------------
-# CSV 文献値 DB (data/hf_gas.csv, InChIKey 照合)
+# CSV DB (InChIKey 照合)
+#   data/hf_gas.csv: 文献値 (scripts/build_hf_db.py で生成)
+#   data/hf_qc.csv:  量子化学の計算済み値 (dft/ の結果を scripts/import_hf_qc.py で取り込む)
 # ---------------------------------------------------------------------------
-_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "hf_gas.csv"
+_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+_DB_PATH = _DATA_DIR / "hf_gas.csv"
+_QC_PATH = _DATA_DIR / "hf_qc.csv"
 
 
-def _load_hf_db() -> tuple[dict[str, tuple[float, str, float, float | None]], dict[str, list[str]]]:
+def _load_hf_db(path: Path) -> tuple[dict[str, tuple[float, str, float, float | None]], dict[str, list[str]]]:
     """(InChIKey → (ΔHf, 名称, 不確かさ, ΔHvap or None), 接続層(先頭14文字) → InChIKey 一覧) を返す."""
     full: dict[str, tuple[float, str, float, float | None]] = {}
     by_skeleton: dict[str, list[str]] = {}
     try:
-        with _DB_PATH.open(newline="", encoding="utf-8") as f:
+        with path.open(newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 key = row["inchikey"].strip()
                 full[key] = (
@@ -81,11 +85,18 @@ def _load_hf_db() -> tuple[dict[str, tuple[float, str, float, float | None]], di
     return full, by_skeleton
 
 
-_HF_DB, _HF_DB_SKELETON = _load_hf_db()
+_HF_DB, _HF_DB_SKELETON = _load_hf_db(_DB_PATH)
+_QC_DB, _QC_DB_SKELETON = _load_hf_db(_QC_PATH)
 
 
-def _lookup_hf_db(canon: str) -> tuple[float, str, float, float | None, bool] | None:
-    """InChIKey で DB を引く. (ΔHf, 名称, 不確かさ, ΔHvap, 立体異性体まで一致か)."""
+def _lookup_hf_db(
+    canon: str,
+    db: dict[str, tuple[float, str, float, float | None]] | None = None,
+    skeleton: dict[str, list[str]] | None = None,
+) -> tuple[float, str, float, float | None, bool] | None:
+    """InChIKey で DB (省略時は文献値) を引く. (ΔHf, 名称, 不確かさ, ΔHvap, 立体異性体まで一致か)."""
+    if db is None or skeleton is None:
+        db, skeleton = _HF_DB, _HF_DB_SKELETON
     mol = Chem.MolFromSmiles(canon)
     if mol is None:
         return None
@@ -95,13 +106,13 @@ def _lookup_hf_db(canon: str) -> tuple[float, str, float, float | None, bool] | 
         return None
     if not key:
         return None
-    if key in _HF_DB:
-        hf, name, unc, hvap = _HF_DB[key]
+    if key in db:
+        hf, name, unc, hvap = db[key]
         return hf, name, unc, hvap, True
     # 立体情報だけが違う場合は、接続層が一意に一致するときのみ採用
-    cands = _HF_DB_SKELETON.get(key[:14], [])
+    cands = skeleton.get(key[:14], [])
     if len(cands) == 1:
-        hf, name, unc, hvap = _HF_DB[cands[0]]
+        hf, name, unc, hvap = db[cands[0]]
         return hf, name, unc, hvap, False
     return None
 
@@ -110,10 +121,40 @@ def _lookup_hf_db(canon: str) -> tuple[float, str, float, float | None, bool] | 
 METHOD_UNCERTAINTY: dict[str, float] = {
     "手動入力": 0.0,
     "文献値": 1.0,
+    "量子化学": 10.0,
     "Gani法": 10.0,
     "Joback法": 25.0,
 }
-_SMALL_RING_MAX = 4  # 環ひずみ補正のない基団寄与法が苦手な環サイズ
+GROUP_METHODS = ("Gani法", "Joback法")
+
+# 基団寄与法が外れやすい構造と、そのときの不確かさ (kJ/mol, Gani法 / Joback法)。
+# 実測の気相 ΔHf° がある 710 化合物 (ATcT / NIST WebBook) と比べ、その構造を含む化合物の約 68% が
+# 収まる誤差を丸めた値 (scripts/benchmark_group_contribution.py で再計算できる)。
+# Joback法のリン・過酸化物・スルホンは比較データが足りないため、Gani法の値などからの仮置き。
+# "N-アリールアミド" は統計ではなく、アセトアニリドとアセトアミノフェンの 2 例 (Gani法で +61, +86) による。
+_GC_WEAK_SPOTS: list[tuple[str, str, float, float]] = [
+    ("リンを含む", "[#15]", 400.0, 400.0),
+    ("N–N 結合", "[#7;!n]~[#7]", 280.0, 460.0),
+    ("過酸化物 (O–O 結合)", "[OX2][OX2]", 225.0, 400.0),
+    ("酸ハロゲン化物", "C(=O)[F,Cl,Br,I]", 100.0, 30.0),
+    ("3・4員環 (環ひずみ)", "[r3,r4]", 110.0, 75.0),
+    ("ニトロ基", "[N+](=O)[O-]", 105.0, 135.0),
+    ("橋かけ・縮合した脂環", "[C;R2]", 75.0, 145.0),
+    ("N–O 結合 (ニトロ基以外)", "[#7;!$([N+](=O)[O-])]~[#8;!$([O-][N+]=O)]", 85.0, 300.0),
+    ("N-アリールアミド・カルバメート", "[NX3](c)C(=O)[!c]", 75.0, 85.0),
+    ("同じ・隣の炭素に複数のハロゲン",
+     "[$([#6]([F,Cl,Br,I])[F,Cl,Br,I]),$([#6]([F,Cl,Br,I])~[#6][F,Cl,Br,I])]", 55.0, 35.0),
+    ("スルホン・スルホキシド", "[SX3,SX4]=O", 30.0, 30.0),
+    ("アミド", "[NX3]C(=O)[#6,#1]", 25.0, 75.0),
+    ("ニトリル", "C#N", 25.0, 35.0),
+    ("縮合芳香環", "[c;R2]", 20.0, 55.0),
+    ("ハロゲン", "[F,Cl,Br,I]", 25.0, 25.0),
+]
+_GC_WEAK_PATTERNS = [
+    (label, Chem.MolFromSmarts(smarts), dict(zip(GROUP_METHODS, uncs)))
+    for label, smarts, *uncs in _GC_WEAK_SPOTS
+]
+_GC_WARN_KJ = 25.0   # 不確かさがこれを超える構造だけ警告する
 
 # 定圧熱容量 Cp (J/mol/K, 理想気体 ~298 K, 定数近似)
 # キーは任意の SMILES でよい (_build_cp_table が RDKit 正規化 SMILES に変換する)
@@ -284,6 +325,18 @@ REACTION_TEMPLATES: dict[str, dict] = {
             {"smiles": "O",         "coeff": 1.0, "use_manual": False, "manual_hf": 0.0},
         ],
     },
+    "アミド化: 4-アミノフェノール + 無水酢酸 → アセトアミノフェン + 酢酸": {
+        "type": "アシル化 (アミド化)",
+        "description": "アセトアミノフェンの合成。基団寄与法だけでは符号を誤る例",
+        "reactants": [
+            {"smiles": "Nc1ccc(O)cc1",    "coeff": 1.0, "use_manual": False, "manual_hf": 0.0},
+            {"smiles": "CC(=O)OC(C)=O",   "coeff": 1.0, "use_manual": False, "manual_hf": 0.0},
+        ],
+        "products": [
+            {"smiles": "CC(=O)Nc1ccc(O)cc1", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0},
+            {"smiles": "CC(=O)O",            "coeff": 1.0, "use_manual": False, "manual_hf": 0.0},
+        ],
+    },
     "分子内環化: マレイン酸 → 無水マレイン酸 + H₂O": {
         "type": "分子内環化 / 脱水",
         "description": "シス-ジカルボン酸の環状無水物形成",
@@ -422,9 +475,10 @@ def _get_hf_gas(smiles: str, manual_hf: float | ManualHf | None = None) -> Compo
     優先順位:
         1. manual_hf が指定されている場合
         2. 文献値ルックアップ (組込み表 → data/hf_gas.csv を InChIKey で照合)
-        3. Gani 法 (ugropy, 環・近接効果を扱える)
-        4. Joback 基団寄与法 (ugropy)
-        5. 失敗
+        3. 量子化学の計算済み値 (data/hf_qc.csv)
+        4. Gani 法 (ugropy, 環・近接効果を扱える)
+        5. Joback 基団寄与法 (ugropy)
+        6. 失敗
     """
     valid, canon, formula = validate_smiles(smiles)
     if not valid:
@@ -462,8 +516,11 @@ def _get_hf_gas(smiles: str, manual_hf: float | ManualHf | None = None) -> Compo
             uncertainty_kJ=METHOD_UNCERTAINTY["文献値"],
         )
 
-    if manual_hf is None:
-        hit = _lookup_hf_db(canon)
+    for method, db, skeleton in (
+        ("文献値", _HF_DB, _HF_DB_SKELETON),
+        ("量子化学", _QC_DB, _QC_DB_SKELETON),
+    ):
+        hit = _lookup_hf_db(canon, db, skeleton)
         if hit is not None:
             hf, name, unc, _, exact = hit
             return CompoundResult(
@@ -471,7 +528,7 @@ def _get_hf_gas(smiles: str, manual_hf: float | ManualHf | None = None) -> Compo
                 canonical_smiles=canon,
                 formula=formula,
                 hf_kJ_mol=hf,
-                method="文献値",
+                method=method,
                 known_name=f"{name}(g)",
                 uncertainty_kJ=unc,
                 warnings=[] if exact else [
@@ -494,22 +551,21 @@ def _get_hf_gas(smiles: str, manual_hf: float | ManualHf | None = None) -> Compo
             ),
         )
 
-    ring_warns = _small_ring_warnings(canon, formula)
-
     for method, estimator in (("Gani法", _estimate_gani), ("Joback法", _estimate_joback)):
         try:
             hf = estimator(smiles)
         except Exception:
             hf = None
         if hf is not None:
+            unc, warns = _gc_reliability(canon, formula, method)
             return CompoundResult(
                 smiles_input=smiles,
                 canonical_smiles=canon,
                 formula=formula,
                 hf_kJ_mol=hf,
                 method=method,
-                uncertainty_kJ=METHOD_UNCERTAINTY[method],
-                warnings=ring_warns,
+                uncertainty_kJ=unc,
+                warnings=warns,
             )
 
     return CompoundResult(
@@ -549,18 +605,24 @@ def _estimate_joback(smiles: str) -> float | None:
     return float(q.magnitude) if q is not None else None
 
 
-def _small_ring_warnings(canon: str, formula: str) -> list[str]:
+def _gc_reliability(canon: str, formula: str, method: str) -> tuple[float, list[str]]:
+    """基団寄与法の値の不確かさ (kJ/mol) と、外れやすい構造を含むときの警告を返す."""
+    base = METHOD_UNCERTAINTY[method]
     mol = Chem.MolFromSmiles(canon)
     if mol is None:
-        return []
-    sizes = {len(r) for r in mol.GetRingInfo().AtomRings()}
-    small = sorted(n for n in sizes if n <= _SMALL_RING_MAX)
-    if not small:
-        return []
-    return [
-        f"{formula}: {'・'.join(str(n) for n in small)}員環を含みます。基団寄与法は環ひずみを"
-        "十分に考慮できず、数十 kJ/mol ずれる場合があります。文献値の手動入力を推奨します。"
-    ]
+        return base, []
+    hits = [(uncs[method], label) for label, patt, uncs in _GC_WEAK_PATTERNS if mol.HasSubstructMatch(patt)]
+    unc = max([base] + [u for u, _ in hits])
+    labels = [label for u, label in sorted(hits, reverse=True) if u > _GC_WARN_KJ]
+    if not labels:
+        return unc, []
+    text = (
+        f"{formula}: {method}が外れやすい構造 ({'、'.join(labels)}) を含みます。"
+        f"不確かさを ±{unc:.0f} kJ/mol に広げました。文献値の手動入力か、量子化学計算 (dft/) を推奨します。"
+    )
+    if "N-アリールアミド・カルバメート" in labels:
+        text += "N-アリールアミドでは値が 60〜90 kJ/mol 高く出て、アシル化の発熱を小さく見積もります。"
+    return unc, [text]
 
 
 # 298.15 K での蒸発エンタルピー (kJ/mol). 組込み文献値表にある化合物用
@@ -846,6 +908,28 @@ def calc_reaction_heat(
         success=True,
         uncertainty_kJ=unc,
     )
+
+
+def safety_cautions(result: ReactionHeatResult) -> list[str]:
+    """反応熱を安全評価に使う前に確認すべき点を返す."""
+    dh, unc = result.delta_H_kJ_mol, result.uncertainty_kJ or 0.0
+    if dh is None:
+        return []
+    out: list[str] = []
+    if unc > 0 and abs(dh) <= unc:
+        out.append(
+            f"ΔH_rxn = {dh:+.0f} ± {unc:.0f} kJ/mol は 0 をまたぐため、発熱か吸熱かを判定できません。"
+            f"最大で {unc - dh:.0f} kJ/mol の発熱を見込んでください。"
+        )
+    estimated = sorted({
+        r.formula for _, r in result.reactant_results + result.product_results if r.method in GROUP_METHODS
+    })
+    if estimated:
+        out.append(
+            f"基団寄与法で推算した化合物 ({', '.join(estimated)}) を含みます。"
+            "この反応熱だけで安全性を判断せず、反応熱量計 (RC1) や DSC の実測で確認してください。"
+        )
+    return out
 
 
 # ---------------------------------------------------------------------------
