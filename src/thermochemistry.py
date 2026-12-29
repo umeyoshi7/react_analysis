@@ -938,34 +938,34 @@ def safety_cautions(result: ReactionHeatResult) -> list[str]:
 
 _STOESSEL_CLASS_INFO: dict[int, dict] = {
     1: {
-        "label": "クラス 1 — 非常に低リスク",
+        "label": "クラス 1 — 低リスク",
         "color": "#2ca02c",
-        "description": "MTSR < MTT。冷却失敗で到達する最高温度が沸点以下であり、二次分解の懸念なし。",
-        "action": "通常の操作手順で安全に実施可能。",
+        "description": "MTSR < MTT < TD24。冷却が止まっても沸点に届かず、二次分解も始まらない。",
+        "action": "特別な対策は不要。ただし、熱がこもった状態で長時間保持しない。",
     },
     2: {
-        "label": "クラス 2 — 低リスク",
-        "color": "#98df8a",
-        "description": "MTT < MTSR かつ TD24 > MTSR。沸点は超えるが、24 h 自己加速分解温度には届かない。",
-        "action": "沸点超過に対する対策（還流設備・ベント設計）を検討。",
+        "label": "クラス 2 — 低リスク（熱の蓄積に注意）",
+        "color": "#7a9a01",
+        "description": "MTSR < TD24 < MTT。冷却が止まっても二次分解は始まらないが、沸点より低い温度で分解が始まり得る。",
+        "action": "熱がこもった状態を避ければ、特別な対策は不要。緊急放圧弁などを備えることが望ましい。",
     },
     3: {
-        "label": "クラス 3 — 中リスク",
+        "label": "クラス 3 — 中リスク（対策が必要）",
         "color": "#ff7f0e",
-        "description": "MTT < TD24 < MTSR。MTSR に至る過程で TD24 を超え、二次分解が誘発される可能性がある。",
-        "action": "冷却失敗シナリオの DIERS 解析と緊急冷却設備の検討が必要。",
+        "description": "MTT < MTSR < TD24。冷却が止まると沸点に達するが、二次分解は始まらない。",
+        "action": "蒸発冷却、制御された放圧、予備冷却、反応液の排出・クエンチなどの対策が必要。",
     },
     4: {
-        "label": "クラス 4 — 高リスク",
+        "label": "クラス 4 — 高リスク（対策が必要）",
         "color": "#d62728",
-        "description": "TD24 ≤ MTT < MTSR。沸点以下でも 24 h 以内に自己加速分解が起きる温度域。",
-        "action": "プロセスの抜本的見直し。断熱条件での安全性試験（ARC/DSC）が必須。",
+        "description": "MTT < TD24 ≤ MTSR。冷却が止まると沸点に達し、その対策が働かなければ二次分解が始まり得る。",
+        "action": "蒸発冷却、放圧、予備冷却、排出・クエンチなどの確実な対策が必要。断熱条件での安全性試験（ARC/DSC）を行う。",
     },
     5: {
         "label": "クラス 5 — 非常に高リスク",
         "color": "#7b241c",
-        "description": "TD24 ≤ Tp。通常のプロセス温度がすでに自己加速分解温度以上。即座に危険な状態。",
-        "action": "直ちに操業停止を検討。プロセス全体の再設計が必要。",
+        "description": "TD24 が MTSR と MTT のどちらよりも低い（または Tp 以下）。冷却が止まると二次分解が始まり、沸点での蒸発冷却は安全策にならない。",
+        "action": "プロセスを設計し直す。残る対策は反応液の排出・クエンチだけで、蒸発冷却や放圧弁には頼れない。",
     },
 }
 
@@ -1058,27 +1058,38 @@ def assess_process_safety(
 ) -> ProcessSafetyResult:
     """MTSR と Stoessel 5段階リスク評価を実施する.
 
-    温度の大小関係:
-        Class 1: MTSR ≤ MTT
-        Class 2: MTSR > MTT かつ TD24 > MTSR (または TD24 未入力)
-        Class 3: MTSR > MTT かつ MTT < TD24 ≤ MTSR
-        Class 4: MTSR > MTT かつ TD24 ≤ MTT
-        Class 5: TD24 ≤ Tp (最優先判定)
+    温度の大小関係 (等しい場合は危険側に入れる):
+        Class 1: MTSR ≤ MTT < TD24
+        Class 2: MTSR < TD24 ≤ MTT
+        Class 3: MTT < MTSR < TD24
+        Class 4: MTT < TD24 ≤ MTSR
+        Class 5: TD24 ≤ MTSR かつ TD24 ≤ MTT、または TD24 ≤ Tp
+    TD24 が未入力なら分解の有無を判断できない。クラスは取り得る最小の値 (1 か 3) とし、暫定と表示する。
     """
     mtsr_C = tp_C + delta_tad_K
 
-    if td24_C is not None and td24_C <= tp_C:
-        cls = 5
-    elif mtsr_C <= mtt_C:
-        cls = 1
-    elif td24_C is None or td24_C > mtsr_C:
-        cls = 2
-    elif td24_C > mtt_C:
-        cls = 3
+    if td24_C is None:
+        cls = 1 if mtsr_C <= mtt_C else 3
+        reach = "沸点には届かない" if cls == 1 else "沸点に達する"
+        info = {
+            "label": f"暫定：クラス {cls} 以上（TD24 が未入力）",
+            "color": "#5f6b7e",
+            "description": f"冷却が止まったとき、MTSR は{reach}。二次分解が始まるかは判断できず、最大でクラス 5 になり得る。",
+            "action": "DSC などで分解開始温度を測り、TD24 を入力して評価し直す。",
+        }
     else:
-        cls = 4
+        if td24_C <= tp_C or td24_C <= min(mtsr_C, mtt_C):
+            cls = 5
+        elif td24_C <= mtsr_C:
+            cls = 4
+        elif mtsr_C > mtt_C:
+            cls = 3
+        elif td24_C <= mtt_C:
+            cls = 2
+        else:
+            cls = 1
+        info = _STOESSEL_CLASS_INFO[cls]
 
-    info = _STOESSEL_CLASS_INFO[cls]
     return ProcessSafetyResult(
         tp_C=tp_C,
         delta_tad_K=delta_tad_K,

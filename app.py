@@ -33,6 +33,7 @@ def _init_state() -> None:
         "reactants": [{"smiles": "", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0}],
         "products":  [{"smiles": "", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0}],
         "result":    None,
+        "row_gen":   0,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -40,6 +41,11 @@ def _init_state() -> None:
 
 
 _init_state()
+
+
+def _renew_row_widgets() -> None:
+    """行の中身を入れ替えたら呼ぶ. 入力欄の key を変え、ブラウザに残った古い入力で上書きされるのを防ぐ."""
+    st.session_state["row_gen"] += 1
 
 # ---------------------------------------------------------------------------
 # Sidebar
@@ -66,6 +72,7 @@ with st.sidebar:
             st.session_state["reactants"] = copy.deepcopy(tmpl["reactants"])
             st.session_state["products"]  = copy.deepcopy(tmpl["products"])
             st.session_state["result"]    = None
+            _renew_row_widgets()
             st.rerun()
 
     st.markdown("---")
@@ -204,6 +211,7 @@ def _render_compound_rows(rows: list[dict], role: str, key_prefix: str) -> None:
                          disabled=(len(rows) <= 1), width="stretch"):
                 rows.pop(idx)
                 st.session_state[f"{role}"] = rows
+                _renew_row_widgets()
                 st.rerun()
 
 
@@ -379,7 +387,7 @@ col_r, col_p = st.columns(2)
 with col_r:
     st.subheader("反応物")
     thermo_r: list[dict] = st.session_state["reactants"]
-    _render_compound_rows(thermo_r, "reactants", "thr")
+    _render_compound_rows(thermo_r, "reactants", f"thr{st.session_state['row_gen']}")
     st.session_state["reactants"] = thermo_r
     if st.button("反応物を追加", key="add_r"):
         thermo_r.append({"smiles": "", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0})
@@ -389,7 +397,7 @@ with col_r:
 with col_p:
     st.subheader("生成物")
     thermo_p: list[dict] = st.session_state["products"]
-    _render_compound_rows(thermo_p, "products", "thp")
+    _render_compound_rows(thermo_p, "products", f"thp{st.session_state['row_gen']}")
     st.session_state["products"] = thermo_p
     if st.button("生成物を追加", key="add_p"):
         thermo_p.append({"smiles": "", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0})
@@ -470,6 +478,7 @@ with col_clear:
         st.session_state["products"]      = [{"smiles": "", "coeff": 1.0, "use_manual": False, "manual_hf": 0.0}]
         st.session_state["result"]        = None
         st.session_state["safety_result"] = None
+        _renew_row_widgets()
         st.rerun()
 
 if calc_btn:
@@ -723,11 +732,12 @@ if result is not None and result.success and result.delta_H_kJ_mol is not None:
             with st.expander("Stoessel 5段階の判定基準"):
                 import pandas as pd
                 cls_df = pd.DataFrame([
-                    {"クラス": "1", "条件": "MTSR ≤ MTT", "リスク": "非常に低い"},
-                    {"クラス": "2", "条件": "MTSR > MTT、TD24 > MTSR（または未入力）", "リスク": "低い"},
-                    {"クラス": "3", "条件": "MTSR > MTT、MTT < TD24 ≤ MTSR", "リスク": "中程度"},
-                    {"クラス": "4", "条件": "MTSR > MTT、TD24 ≤ MTT", "リスク": "高い"},
-                    {"クラス": "5", "条件": "TD24 ≤ Tp", "リスク": "非常に高い"},
+                    {"クラス": "1", "条件": "MTSR ≤ MTT < TD24", "リスク": "低い"},
+                    {"クラス": "2", "条件": "MTSR < TD24 ≤ MTT", "リスク": "低い（熱の蓄積に注意）"},
+                    {"クラス": "3", "条件": "MTT < MTSR < TD24", "リスク": "中程度（対策が必要）"},
+                    {"クラス": "4", "条件": "MTT < TD24 ≤ MTSR", "リスク": "高い（対策が必要）"},
+                    {"クラス": "5", "条件": "TD24 ≤ MTSR かつ TD24 ≤ MTT（または TD24 ≤ Tp）", "リスク": "非常に高い"},
+                    {"クラス": "暫定", "条件": "TD24 が未入力", "リスク": "判断できない。TD24 を入力する"},
                 ])
                 st.dataframe(cls_df, width="stretch", hide_index=True)
 

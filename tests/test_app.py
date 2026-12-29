@@ -75,14 +75,42 @@ def test_screen():
     next(b for b in at.button if b.label == "反応熱を計算").click().run()
     assert not at.exception and any("発熱反応" in m.value and "ΔH_rxn = -5" in m.value for m in at.markdown)
     # 生成物を文献値のないアニリドに変えると、安全評価の前に注意が出る
-    at.text_input(key="thr_smiles_0").set_value("CCOc1ccc(N)cc1")
-    at.text_input(key="thp_smiles_0").set_value("CCOc1ccc(NC(C)=O)cc1").run()
+    at.text_input(key="thr1_smiles_0").set_value("CCOc1ccc(N)cc1")
+    at.text_input(key="thp1_smiles_0").set_value("CCOc1ccc(NC(C)=O)cc1").run()
     next(b for b in at.button if b.label == "反応熱を計算").click().run()
     assert not at.exception
     text = " ".join(w.value for w in at.warning)
     assert "判定できません" in text and "N-アリールアミド" in text
     next(r for r in at.radio if "Cp × 質量から計算" in r.options).set_value("Cp × 質量から計算").run()
     assert not at.exception and any("不確かさを発熱側に見込むと" in c.value for c in at.caption)
+
+
+def test_deleting_a_row_keeps_the_others():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    at.sidebar.selectbox[0].set_value(AMIDATION).run()
+    next(b for b in at.button if b.label == "テンプレートを適用").click().run()
+    keys = {t.key for t in at.text_input}
+    at.button(key="thr1_del_0").click().run()
+    left = [t.value for t in at.text_input if t.key.startswith("thr")]
+    assert left == ["CC(=O)OC(C)=O"], left
+    # 行を入れ替えたら key も変わる (同じ key だと、ブラウザに残った古い入力で上書きされる)
+    assert not keys & {t.key for t in at.text_input}
+
+
+def test_stoessel_classes():
+    def cls(tp, mtsr, mtt, td24):
+        return T.assess_process_safety(tp, mtsr - tp, mtt, td24)
+    # Tp = 80 ℃。6 通りの並びと、値が等しい場合 (危険側に入る)
+    for mtsr, mtt, td24, want in [(100, 120, 150, 1), (100, 150, 120, 2), (120, 100, 150, 3), (150, 100, 120, 4),
+                                  (120, 150, 100, 5), (150, 120, 100, 5), (100, 100, 150, 1), (100, 120, 120, 2),
+                                  (150, 100, 150, 4), (120, 150, 120, 5), (150, 100, 100, 5)]:
+        assert cls(80, mtsr, mtt, td24).stoessel_class == want, (mtsr, mtt, td24)
+    assert cls(80, 90, 70, 75).stoessel_class == 5       # TD24 ≤ Tp
+    # TD24 が未入力なら、安全とは断定しない
+    for mtsr, want in [(100, 1), (150, 3)]:
+        r = cls(80, mtsr, 120, None)
+        assert r.stoessel_class == want and "暫定" in r.stoessel_label and "リスク" not in r.stoessel_label
 
 
 if __name__ == "__main__":
